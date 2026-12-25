@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Alfar;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\Access;
+use App\Services\AttendanceDevicePolicy;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -141,7 +142,7 @@ class ManageController extends Controller
                     DB::table('schedules')->updateOrInsert(['employee_id' => $data['employee_id'], 'work_date' => $data['work_date']], [...$data, 'scheduled_in' => $in, 'scheduled_out' => $out, 'tolerance_minutes' => $shift->tolerance_minutes, 'checkin_early_minutes' => $shift->checkin_early_minutes, 'checkout_after_minutes' => $shift->checkout_after_minutes, 'checkout_grace_minutes' => $shift->checkout_grace_minutes, 'created_at' => now(), 'updated_at' => now()]);
                     break;
                 case 'roles':
-                    $data = $request->validate(['id' => 'nullable|exists:roles,id', 'name' => 'required|string|max:150', 'grants' => 'present|array', 'grants.*.permission' => ['required', Rule::in(Access::PERMISSIONS), 'distinct'], 'grants.*.scope' => ['required', Rule::in(Access::SCOPES)]], ['name.required' => 'Nama peran wajib diisi.', 'name.max' => 'Nama peran maksimal 150 karakter.', 'name.string' => 'Nama peran harus berupa teks.', 'id.exists' => 'Peran tidak ditemukan.', 'grants.present' => 'Pilih hak akses untuk peran ini.', 'grants.array' => 'Pilihan hak akses tidak valid.', 'grants.*.permission.in' => 'Hak akses yang dipilih tidak tersedia.', 'grants.*.permission.distinct' => 'Hak akses yang sama hanya boleh dipilih satu kali.', 'grants.*.permission.required' => 'Pilih hak akses yang ingin diberikan.', 'grants.*.scope.in' => 'Cakupan akses tidak tersedia.', 'grants.*.scope.required' => 'Pilih cakupan akses.']);
+                    $data = $request->validate(['id' => 'nullable|exists:roles,id', 'name' => 'required|string|max:150', 'grants' => 'present|array', 'grants.*.permission' => ['required', Rule::in(Access::permissions()), 'distinct'], 'grants.*.scope' => ['required', Rule::in(Access::SCOPES)]], ['name.required' => 'Nama peran wajib diisi.', 'name.max' => 'Nama peran maksimal 150 karakter.', 'name.string' => 'Nama peran harus berupa teks.', 'id.exists' => 'Peran tidak ditemukan.', 'grants.present' => 'Pilih hak akses untuk peran ini.', 'grants.array' => 'Pilihan hak akses tidak valid.', 'grants.*.permission.in' => 'Hak akses yang dipilih tidak tersedia.', 'grants.*.permission.distinct' => 'Hak akses yang sama hanya boleh dipilih satu kali.', 'grants.*.permission.required' => 'Pilih hak akses yang ingin diberikan.', 'grants.*.scope.in' => 'Cakupan akses tidak tersedia.', 'grants.*.scope.required' => 'Pilih cakupan akses.']);
                     foreach ($data['grants'] as $g) {
                         if (in_array($g['permission'], ['roles.manage', 'accounts.manage', 'organization.manage', 'kpi.manage', 'devices.manage', 'payroll.manage', 'payroll.publish']) && $g['scope'] !== 'all') {
                             throw ValidationException::withMessages(['grants' => 'Pengelolaan organisasi, akun, peran, perangkat, target, dan tampilan QR berlaku untuk seluruh perusahaan. Izin melihat laporan diberikan secara terpisah.']);
@@ -228,6 +229,30 @@ class ManageController extends Controller
                     $data['definition'] = json_encode((array) $metric);
                     break;
                 case 'devices':
+                    if (AttendanceDevicePolicy::strict() || $request->filled('serial_number')) {
+                        $data = $request->validate([
+                            'name' => 'required|string|max:150',
+                            'type' => 'sometimes|in:fingerprint',
+                            'vendor' => 'sometimes|in:Solution',
+                            'model' => 'sometimes|in:P208',
+                            'serial_number' => ['required', 'string', 'max:150', Rule::unique('devices')->ignore($id)],
+                            'token' => ['nullable', 'string', 'min:40', 'max:200', Rule::requiredIf(! $id)],
+                            'active' => 'sometimes|boolean',
+                        ]);
+                        if ($id && ($before->type !== 'fingerprint' || ($before->serial_number !== null && $before->serial_number !== $data['serial_number']))) {
+                            throw ValidationException::withMessages(['serial_number' => 'Identitas unit terdaftar tidak dapat diganti. Daftarkan unit baru.']);
+                        }
+                        $data = [
+                            'name' => $data['name'],
+                            'type' => 'fingerprint',
+                            'vendor' => AttendanceDevicePolicy::VENDOR,
+                            'model' => AttendanceDevicePolicy::MODEL,
+                            'serial_number' => $data['serial_number'],
+                            'active' => $data['active'] ?? true,
+                            ...(! empty($data['token']) ? ['token_hash' => hash('sha256', $data['token'])] : []),
+                        ];
+                        break;
+                    }
                     $data = $request->validate(['name' => 'required|string|max:150', 'type' => 'required|in:fingerprint,scanner,phone_camera', 'token' => ['nullable', 'string', 'min:40', 'max:200', Rule::requiredIf(! $id && $request->type === 'fingerprint')], 'active' => 'sometimes|boolean'], ['type.required' => 'Pilih jenis perangkat.', 'token.required' => 'Kunci koneksi diperlukan untuk perangkat sidik jari.']);
                     if ($id && $before->type !== $data['type']) {
                         throw ValidationException::withMessages(['type' => 'Jenis perangkat tidak dapat diganti. Daftarkan perangkat baru agar riwayat tetap jelas.']);
@@ -237,6 +262,14 @@ class ManageController extends Controller
                 case 'device-mappings':
                     $data = $request->validate(['device_id' => 'required|exists:devices,id', 'employee_id' => 'required|exists:employees,id', 'external_id' => 'required|string|max:100']);
                     abort_unless(DB::table('devices')->where('id', $data['device_id'])->where('type', 'fingerprint')->exists(), 422, 'Pemetaan identitas hanya untuk perangkat sidik jari.');
+                    if (AttendanceDevicePolicy::strict()) {
+                        $unit = DB::table('devices')->where('id', $data['device_id'])->lockForUpdate()->first();
+                        abort_unless($unit && $unit->active && AttendanceDevicePolicy::compliant($unit), 422, 'Pilih unit Solution P208 aktif.');
+                    }
+                    $before = DB::table('device_employees')->where('device_id', $data['device_id'])->where('external_id', $data['external_id'])->lockForUpdate()->first();
+                    if (AttendanceDevicePolicy::strict() && $before && (int) $before->employee_id !== (int) $data['employee_id']) {
+                        throw ValidationException::withMessages(['external_id' => 'ID mesin sudah terkait karyawan lain. Gunakan ID baru agar histori tidak berubah.']);
+                    }
                     DB::table('device_employees')->updateOrInsert(['device_id' => $data['device_id'], 'external_id' => $data['external_id']], $data);
                     break;
             }

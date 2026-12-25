@@ -1,0 +1,7 @@
+{
+  "endpoint": "https://rdw.biz.id/api/fingerprint/events",
+  "serial_number": "REPLACE_WITH_VERIFIED_UNIT_SERIAL",
+  "adapter_command": ["C:\\AlfarBridge\\P208Reader.exe"],
+  "start_at": "2026-12-25 00:00:00",
+  "poll_seconds": 30
+}

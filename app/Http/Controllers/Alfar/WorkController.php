@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Alfar;
 
 use App\Http\Controllers\Controller;
 use App\Services\Access;
+use App\Services\AttendanceDevicePolicy;
 use App\Services\Performance;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -20,7 +21,7 @@ class WorkController extends Controller
     {
         $user = $r->user();
         $me = $a->employee($user);
-        $permissions = collect(Access::PERMISSIONS)->filter(fn ($p) => $a->allows($user, $p))->values()->all();
+        $permissions = collect(Access::permissions())->filter(fn ($p) => $a->allows($user, $p))->values()->all();
         $reportIds = $a->ids($user, 'reports.read');
         $attendanceIds = $a->ids($user, 'attendance.read');
         // An employee can always see their own input workspace; published reports require reports.read.
@@ -77,11 +78,11 @@ class WorkController extends Controller
             'accounts' => $a->allows($user, 'accounts.manage') || $a->allows($user, 'roles.manage') || $a->allows($user, 'organization.manage') ? DB::table('users')->whereNull('deleted_at')->select('id', 'name', 'email', 'active')->get() : [],
             'roles' => $a->allows($user, 'roles.manage') ? DB::table('roles')->get()->map(fn ($x) => [...(array) $x, 'grants' => DB::table('role_grants')->where('role_id', $x->id)->get()]) : [],
             'roleAssignments' => $a->allows($user, 'roles.manage') ? DB::table('role_user')->get() : [],
-            'permissionCatalog' => Access::PERMISSIONS, 'scopeCatalog' => Access::SCOPES,
+            'permissionCatalog' => Access::permissions(), 'fingerprintOnly' => AttendanceDevicePolicy::strict(), 'scopeCatalog' => Access::SCOPES,
             'attendances' => DB::table('attendances')->whereIn('employee_id', $readIds)->when($period, fn ($q) => $q->whereBetween('work_date', [$period->starts_on, $period->ends_on]))->orderByDesc('work_date')->limit(500)->get(),
             'schedules' => DB::table('schedules')->when(! $admin, fn ($q) => $q->whereIn('employee_id', $readIds))->when($period, fn ($q) => $q->whereBetween('work_date', [$period->starts_on, $period->ends_on]))->orderByDesc('work_date')->limit(500)->get(),
             'requests' => DB::table('requests')->whereIn('employee_id', array_unique([...$approvalIds, ...($me ? [$me->id] : [])]))->orderByDesc('id')->limit(200)->get(),
-            'devices' => ($a->allows($user, 'devices.manage') || $a->allows($user, 'attendance.scan')) ? DB::table('devices')->select('id', 'name', 'type', 'active')->when(! $a->allows($user, 'devices.manage'), fn ($q) => $q->where('active', true)->whereIn('type', ['scanner', 'phone_camera']))->get() : [],
+            'devices' => ($a->allows($user, 'devices.manage') || $a->allows($user, 'attendance.scan')) ? DB::table('devices')->select('id', 'name', 'type', 'active', 'vendor', 'model', 'serial_number', 'last_sync_at')->when(! $a->allows($user, 'devices.manage'), fn ($q) => $q->where('active', true)->whereIn('type', ['scanner', 'phone_camera']))->get() : [],
             'deviceMappings' => $a->allows($user, 'devices.manage') ? DB::table('device_employees')->get() : [],
             'audits' => $user->is_superadmin ? DB::table('audit_logs')->latest('id')->limit(100)->get() : [],
             'placements' => $admin ? DB::table('placements')->latest('id')->limit(200)->get() : [],

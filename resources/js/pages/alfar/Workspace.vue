@@ -198,6 +198,7 @@ const props = defineProps<{
     schedules: Row[];
     requests: ChangeRequest[];
     devices: ScanDevice[];
+    fingerprintOnly: boolean;
     deviceMappings: Row[];
     audits: Row[];
     placements: Row[];
@@ -374,12 +375,12 @@ const menuGroups = computed(() =>
                     id: 'scanner',
                     label: 'Pemindai QR kantor',
                     icon: QrCode,
-                    show: has('attendance.scan'),
+                    show: !props.fingerprintOnly && has('attendance.scan'),
                 },
                 {
                     id: 'my-attendance',
                     label: 'Absensi saya',
-                    icon: QrCode,
+                    icon: Fingerprint,
                     show: true,
                 },
                 {
@@ -665,7 +666,7 @@ function editEmployee(e?: Employee) {
         field(
             'allow_wfo',
             'Boleh WFO',
-            'checkbox',
+            props.fingerprintOnly ? 'hidden' : 'checkbox',
             false,
             undefined,
             e?.allow_wfo ?? true,
@@ -673,7 +674,7 @@ function editEmployee(e?: Employee) {
         field(
             'allow_wfh',
             'Boleh WFH tanpa pengajuan',
-            'checkbox',
+            props.fingerprintOnly ? 'hidden' : 'checkbox',
             false,
             undefined,
             e?.allow_wfh ?? false,
@@ -819,11 +820,11 @@ function reviewForm(r: Report) {
 }
 function requestChange() {
     modal.value = {
-        title: 'Ajukan WFH / koreksi / izin',
+        title: props.fingerprintOnly ? 'Ajukan koreksi / izin' : 'Ajukan WFH / koreksi / izin',
         url: '/attendance/requests',
         fields: [
             field('type', 'Jenis pengajuan', 'select', true, [
-                { value: 'wfh', label: 'WFH' },
+                ...(props.fingerprintOnly ? [] : [{ value: 'wfh', label: 'WFH' }]),
                 { value: 'correction', label: 'Koreksi absensi' },
                 { value: 'leave', label: 'Cuti' },
                 { value: 'sick', label: 'Sakit' },
@@ -952,6 +953,14 @@ function editMaster(entity: string, row: Row) {
             { value: 'team', label: 'Tim' },
         ],
     };
+    if (entity === 'devices' && (props.fingerprintOnly || row.type === 'fingerprint')) {
+        specs.devices = [
+            ['name', 'Nama unit'],
+            ['serial_number', 'Nomor seri unit'],
+            ['active', 'Perangkat aktif', 'checkbox'],
+            ['token', 'Ganti kunci koneksi (opsional)', 'password'],
+        ];
+    }
     const fields = specs[entity].map(([key, label, type]) => {
         const raw = row[key];
         let value: Field['value'] =
@@ -1015,7 +1024,7 @@ function editRole(role?: Role) {
     roleForm.id = role?.id ?? null;
     roleForm.name = role?.name ?? '';
     roleForm.grants =
-        role?.grants.map((g) => ({
+        role?.grants.filter((g) => props.permissionCatalog.includes(g.permission)).map((g) => ({
             ...g,
             scope: companyWidePermissions.includes(g.permission)
                 ? 'all'
@@ -1056,25 +1065,10 @@ const deviceTypes = [
 const deviceTypeName = (type: unknown) =>
     deviceTypes.find((d) => d.value === type)?.label || 'Sidik jari';
 function registerDevice() {
-    openForm('Daftarkan perangkat absensi', 'devices', [
-        field('name', 'Nama perangkat'),
-        field(
-            'type',
-            'Jenis perangkat',
-            'select',
-            true,
-            deviceTypes,
-            'scanner',
-        ),
-        {
-            ...field(
-                'token',
-                'Kunci koneksi sidik jari (khusus alat fingerprint)',
-                'password',
-                false,
-            ),
-            hint: 'Untuk sidik jari: minimal 40 karakter acak. Kamera dan scanner tidak memerlukan kunci.',
-        },
+    openForm('Daftarkan Solution P208', 'devices', [
+        field('name', 'Nama unit'),
+        field('serial_number', 'Nomor seri unit'),
+        { ...field('token', 'Kunci koneksi', 'password'), hint: 'Gunakan minimal 40 karakter acak dan simpan di bridge Windows.' },
     ]);
 }
 onMounted(() => startNotifications(Number(page.props.auth.user.id)));
@@ -1207,7 +1201,7 @@ function confirmDeletion() {
                         class="text-button personal-qr-shortcut"
                         @click="tab = 'my-attendance'"
                     >
-                        <QrCode :size="17" /><span>QR absensi saya</span>
+                        <Fingerprint :size="17" /><span>Absensi saya</span>
                     </button>
                     <span class="live-dot"></span
                     ><span class="header-date">{{
@@ -1284,7 +1278,7 @@ function confirmDeletion() {
                             <Plus :size="17" />Tambah karyawan</button
                         ><button
                             v-if="
-                                has('attendance.manage') && tab === 'attendance'
+                                !fingerprintOnly && has('attendance.manage') && tab === 'attendance'
                             "
                             class="primary"
                             @click="importExcel"
@@ -1602,10 +1596,10 @@ function confirmDeletion() {
                             <div class="employee-meta">
                                 <span
                                     ><span class="live-dot" />{{
-                                        e.allow_wfo ? 'WFO' : ''
-                                    }}{{
-                                        e.allow_wfo && e.allow_wfh ? ' + ' : ''
-                                    }}{{ e.allow_wfh ? 'WFH' : '' }}</span
+                                        fingerprintOnly
+                                          ? (e.allow_wfo ? 'Fingerprint' : 'WFO dinonaktifkan')
+                                          : [e.allow_wfo ? 'WFO' : '', e.allow_wfh ? 'WFH' : ''].filter(Boolean).join(' + ')
+                                    }}</span
                                 ><small>{{
                                     e.supervisor_id
                                         ? employeeName(e.supervisor_id)
@@ -1708,16 +1702,21 @@ function confirmDeletion() {
                     >
                         <h2>Profil karyawan belum terhubung</h2>
                         <p>
-                            QR pribadi tersedia setelah pengelola menghubungkan
-                            akun ini ke profil karyawan melalui menu Data
-                            karyawan.
+                            Absensi tersedia setelah pengelola menghubungkan
+                            akun ini ke profil karyawan melalui menu Data karyawan.
                         </p>
                     </section>
                     <section
                         v-if="tab === 'my-attendance' && me"
                         class="attendance-personal"
                     >
-                        <EmployeeQr
+                        <div v-if="fingerprintOnly" class="panel">
+                            <Fingerprint :size="28" />
+                            <h3>Absensi Solution P208</h3>
+                            <p>Gunakan mesin fingerprint kantor. Catatan muncul setelah bridge berhasil menyinkronkan transaksi.</p>
+                            <button class="secondary" @click="requestChange">Ajukan koreksi / izin</button>
+                        </div>
+                        <EmployeeQr v-else
                             :name="
                                 String(
                                     page.props.auth?.user?.name || 'Karyawan',
@@ -1726,7 +1725,7 @@ function confirmDeletion() {
                             :allow-wfo="Boolean(me.allow_wfo)"
                         />
                         <form
-                            class="panel clock-form"
+                            v-if="!fingerprintOnly" class="panel clock-form"
                             @submit.prevent="
                                 clock.post('/attendance/clock', {
                                     preserveScroll: true,
@@ -1776,7 +1775,7 @@ function confirmDeletion() {
                         :initial-date="attentionDate"
                         v-if="tab === 'attendance' && has('attendance.read')"
                     />
-                    <template v-if="tab === 'scanner' && has('attendance.scan')"
+                    <template v-if="!fingerprintOnly && tab === 'scanner' && has('attendance.scan')"
                         ><div class="info-banner">
                             <QrCode :size="20" /><span
                                 >Gunakan kamera laptop dahulu. Scanner QR dan
@@ -1799,8 +1798,7 @@ function confirmDeletion() {
                         <div>
                             <h2>Pengajuan saya</h2>
                             <p>
-                                Ajukan WFH, cuti, izin, atau koreksi absensi
-                                kepada atasan.
+                                {{ fingerprintOnly ? 'Ajukan cuti, sakit, izin, atau koreksi kepada atasan.' : 'Ajukan WFH, cuti, izin, atau koreksi absensi kepada atasan.' }}
                             </p>
                         </div>
                         <button class="primary" @click="requestChange">
@@ -1832,7 +1830,7 @@ function confirmDeletion() {
                                 </p>
                             </div>
                             <a
-                                href="/template-absensi.xlsx"
+                                v-if="!fingerprintOnly" href="/template-absensi.xlsx"
                                 class="text-button"
                                 download
                                 >Template Excel <ArrowDownToLine :size="15"
@@ -3187,7 +3185,7 @@ function confirmDeletion() {
 
                 <template v-if="tab === 'devices'">
                     <div class="info-banner">
-                        <Fingerprint :size="21" /><span
+                        <Fingerprint :size="21" /><span v-if="fingerprintOnly">Perangkat yang didukung: fingerprint Solution P208.</span><span v-else
                             >Daftarkan sidik jari, pemindai QR (kamera laptop
                             atau scanner), atau kamera HP. Pilihan sidik jari
                             memerlukan koneksi sesuai merek alat.</span
@@ -3197,7 +3195,8 @@ function confirmDeletion() {
                         <div class="panel-heading">
                             <div>
                                 <h2>Perangkat absensi</h2>
-                                <p>
+                                <p v-if="fingerprintOnly">Daftarkan unit dengan nomor seri unik dan kunci koneksi masing-masing.</p>
+                                <p v-else>
                                     Untuk tahap awal, daftarkan kamera laptop
                                     sebagai Pemindai QR. Kunci koneksi hanya
                                     diperlukan untuk alat sidik jari.
@@ -3215,10 +3214,10 @@ function confirmDeletion() {
                             <Fingerprint :size="20" />
                             <div>
                                 <strong>{{ d.name }}</strong
-                                ><small>{{ deviceTypeName(d.type) }}</small>
+                                ><small>{{ d.vendor === 'Solution' && d.model === 'P208' ? 'Solution P208 · ' + d.serial_number : deviceTypeName(d.type) }}</small><small v-if="d.last_sync_at">Sinkron terakhir: {{ d.last_sync_at }}</small>
                             </div>
                             <span class="pill green">{{
-                                d.active ? 'Aktif' : 'Nonaktif'
+                                fingerprintOnly && (d.vendor !== 'Solution' || d.model !== 'P208' || !d.serial_number) ? 'Belum terverifikasi' : d.active ? 'Aktif' : 'Nonaktif'
                             }}</span
                             ><button
                                 class="text-button"
@@ -3246,8 +3245,7 @@ function confirmDeletion() {
                                                 names(
                                                     devices.filter(
                                                         (d) =>
-                                                            d.type ===
-                                                            'fingerprint',
+                                                            d.type === 'fingerprint' && (!fingerprintOnly || (d.vendor === 'Solution' && d.model === 'P208' && !!d.serial_number && !!d.active)),
                                                     ),
                                                 ),
                                             ),

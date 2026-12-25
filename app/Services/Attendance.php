@@ -53,6 +53,10 @@ class Attendance
 
     public function record(int $employeeId, string $event, string $mode, string $source, CarbonImmutable $time, ?string $workDate = null): \stdClass
     {
+        if (! in_array($source, ['fingerprint', 'correction'], true)) {
+            AttendanceDevicePolicy::requireLegacyMethods();
+        }
+
         return DB::transaction(function () use ($employeeId, $event, $mode, $source, $time, $workDate) {
             $employee = DB::table('employees')->where('id', $employeeId)->lockForUpdate()->first();
             abort_unless($employee !== null && $employee->deleted_at === null, 404);

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Alfar;
 use App\Http\Controllers\Controller;
 use App\Services\Access;
 use App\Services\Attendance;
+use App\Services\AttendanceDevicePolicy;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -18,6 +19,7 @@ class AttendanceController extends Controller
 {
     public function qr(Request $r, Access $a): JsonResponse
     {
+        AttendanceDevicePolicy::requireLegacyMethods();
         $employee = $a->employee($r->user());
         abort_unless($employee !== null, 422, 'Akun belum terhubung dengan profil karyawan.');
         abort_unless($r->user()->active && $employee->allow_wfo, 403, 'Akun tidak memiliki akses absensi WFO.');
@@ -37,6 +39,7 @@ class AttendanceController extends Controller
 
     public function scan(Request $r, Access $a, Attendance $attendance): JsonResponse
     {
+        AttendanceDevicePolicy::requireLegacyMethods();
         $a->authorize($r->user(), 'attendance.scan');
         $data = $r->validate(['token' => 'required|string|size:64', 'device_id' => 'nullable|integer|exists:devices,id', 'work_date' => 'nullable|date_format:Y-m-d', 'input_method' => 'required|in:laptop_camera,usb_scanner,phone_camera']);
 
@@ -77,6 +80,7 @@ class AttendanceController extends Controller
 
     public function clock(Request $r, Access $a, Attendance $attendance): RedirectResponse
     {
+        AttendanceDevicePolicy::requireLegacyMethods();
         // WFO can only be recorded by the authorized scanner or fingerprint device.
         $data = $r->validate(['event' => 'required|in:in,out', 'mode' => 'required|in:wfh', 'work_date' => 'nullable|date_format:Y-m-d']);
         $employee = $a->employee($r->user());
@@ -89,6 +93,7 @@ class AttendanceController extends Controller
     public function requestChange(Request $r, Access $a): RedirectResponse
     {
         $data = $r->validate(['work_date' => 'required|date_format:Y-m-d', 'type' => 'required|in:wfh,correction,leave,sick,permission', 'reason' => 'required|string|max:3000', 'clock_in' => 'nullable|date_format:Y-m-d H:i:s', 'clock_out' => 'nullable|date_format:Y-m-d H:i:s|after:clock_in'], ['required' => 'Kolom :attribute wajib diisi.', 'date_format' => 'Format :attribute tidak valid. Gunakan pemilih tanggal dan waktu.', 'after' => 'Waktu keluar harus setelah waktu masuk.', 'in' => 'Jenis pengajuan tidak tersedia.'], ['work_date' => 'tanggal kerja', 'type' => 'jenis pengajuan', 'reason' => 'alasan', 'clock_in' => 'waktu masuk', 'clock_out' => 'waktu keluar']);
+        abort_if(AttendanceDevicePolicy::strict() && $data['type'] === 'wfh', 403, 'Pengajuan WFH tidak tersedia.');
         $me = $a->employee($r->user());
         abort_unless($me !== null, 422, 'Profil karyawan belum ditetapkan.');
         abort_unless(DB::table('schedules')->where('employee_id', $me->id)->where('work_date', $data['work_date'])->exists(), 422, 'Jadwal belum tersedia.');
@@ -139,6 +144,7 @@ class AttendanceController extends Controller
 
     public function import(Request $r, Access $a, Attendance $attendance): RedirectResponse
     {
+        AttendanceDevicePolicy::requireLegacyMethods();
         $a->authorize($r->user(), 'attendance.manage');
         $r->validate(['file' => 'required|file|mimes:xlsx|max:5120']);
         $reader = new Reader;
@@ -203,20 +209,33 @@ class AttendanceController extends Controller
     {
         $token = $r->bearerToken();
         abort_unless(is_string($token) && $token !== '', 401);
-        $device = DB::table('devices')->where('token_hash', hash('sha256', $token))->where('active', true)->where('type', 'fingerprint')->first();
+        $tokenHash = hash('sha256', $token);
+        $device = DB::table('devices')->where('token_hash', $tokenHash)->where('active', true)->where('type', 'fingerprint')->first();
         abort_unless($device !== null, 401);
         $data = $r->validate(['external_event_id' => 'required|string|max:150', 'external_id' => 'required|string|max:100', 'event' => 'nullable|in:in,out', 'occurred_at' => 'required|date_format:Y-m-d H:i:s', 'work_date' => 'nullable|date_format:Y-m-d']);
         abort_if(CarbonImmutable::parse($data['occurred_at'])->gt(now()->addMinutes(2)), 422, 'Waktu perangkat berada di masa depan.');
 
-        return DB::transaction(function () use ($device, $data, $attendance) {
-            DB::table('devices')->where('id', $device->id)->lockForUpdate()->first();
-            if (DB::table('device_events')->where('device_id', $device->id)->where('external_event_id', $data['external_event_id'])->exists()) {
+        return DB::transaction(function () use ($device, $tokenHash, $data, $attendance) {
+            $lockedDevice = DB::table('devices')->where('id', $device->id)->lockForUpdate()->first();
+            abort_unless($lockedDevice && $lockedDevice->active && $lockedDevice->type === 'fingerprint' && hash_equals($lockedDevice->token_hash, $tokenHash), 401);
+            abort_if(AttendanceDevicePolicy::strict() && ! AttendanceDevicePolicy::compliant($lockedDevice), 403, 'Perangkat belum terverifikasi sebagai Solution P208.');
+            $existingEvent = DB::table('device_events')->where('device_id', $device->id)->where('external_event_id', $data['external_event_id'])->first();
+            if ($existingEvent) {
+                if ($existingEvent->occurred_at !== $data['occurred_at'] || ($existingEvent->external_id !== null && $existingEvent->external_id !== $data['external_id'])) {
+                    Access::audit(null, 'fingerprint.conflict', 'device:'.$device->id, null, ['event_id' => $data['external_event_id']]);
+
+                    return response()->json(['status' => 'conflict', 'message' => 'ID transaksi sudah digunakan untuk data berbeda.'], 409);
+                }
+
+                DB::table('devices')->where('id', $device->id)->update(['last_sync_at' => now()]);
+
                 return response()->json(['status' => 'duplicate']);
             }
             $mapping = DB::table('device_employees')->where('device_id', $device->id)->where('external_id', $data['external_id'])->first();
             abort_unless($mapping !== null, 422, 'Identitas fingerprint belum dipetakan.');
             $record = $attendance->automaticRecord($mapping->employee_id, 'fingerprint', CarbonImmutable::parse($data['occurred_at']))['record'];
-            DB::table('device_events')->insert(['device_id' => $device->id, 'external_event_id' => $data['external_event_id'], 'occurred_at' => $data['occurred_at'], 'created_at' => now(), 'updated_at' => now()]);
+            DB::table('device_events')->insert(['device_id' => $device->id, 'external_event_id' => $data['external_event_id'], 'external_id' => $data['external_id'], 'occurred_at' => $data['occurred_at'], 'created_at' => now(), 'updated_at' => now()]);
+            DB::table('devices')->where('id', $device->id)->update(['last_sync_at' => now()]);
             Access::audit(null, 'fingerprint.receive', 'device:'.$device->id, null, ['event_id' => $data['external_event_id'], 'attendance_id' => $record->id]);
 
             return response()->json(['status' => 'recorded', 'attendance_id' => $record->id]);

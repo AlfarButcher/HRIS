@@ -11,6 +11,14 @@ class Access
 
     public const SCOPES = ['self', 'reports', 'department', 'all'];
 
+    /** @return list<string> */
+    public static function permissions(): array
+    {
+        return AttendanceDevicePolicy::strict()
+            ? array_values(array_diff(self::PERMISSIONS, ['attendance.scan']))
+            : self::PERMISSIONS;
+    }
+
     public function employee(User $user): ?\stdClass
     {
         return DB::table('employees')->join('positions', 'positions.id', '=', 'employees.position_id')
@@ -20,6 +28,9 @@ class Access
     /** @return list<string> */
     public function grants(User $user, string $permission): array
     {
+        if (AttendanceDevicePolicy::strict() && $permission === 'attendance.scan') {
+            return [];
+        }
         if (! $user->active || $user->deleted_at !== null) {
             return [];
         }

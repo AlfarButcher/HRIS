@@ -280,6 +280,60 @@ class AlfarWorkflowTest extends TestCase
         $this->assertDatabaseHas('attendances', ['source' => 'fingerprint', 'mode' => 'wfo']);
     }
 
+    public function test_fingerprint_replay_with_different_identity_or_time_is_rejected(): void
+    {
+        $token = str_repeat('f', 64);
+        $device = DB::table('devices')->insertGetId(['name' => 'Gate A', 'token_hash' => hash('sha256', $token)]);
+        DB::table('device_employees')->insert(['device_id' => $device, 'employee_id' => $this->employee, 'external_id' => '0042']);
+        $event = ['external_event_id' => 'evt-001', 'external_id' => '0042', 'occurred_at' => '2026-11-17 08:00:00'];
+        $this->withToken($token)->postJson('/api/fingerprint/events', $event)->assertOk()->assertJsonPath('status', 'recorded');
+        $this->withToken($token)->postJson('/api/fingerprint/events', [...$event, 'external_id' => '42'])->assertConflict();
+        $this->withToken($token)->postJson('/api/fingerprint/events', [...$event, 'occurred_at' => '2026-11-17 07:59:59'])->assertConflict();
+        $this->withToken($token)->postJson('/api/fingerprint/events', $event)->assertOk()->assertJsonPath('status', 'duplicate');
+        $this->assertDatabaseCount('device_events', 1);
+        $this->assertDatabaseCount('attendances', 1);
+        $this->assertDatabaseHas('device_events', ['external_id' => '0042']);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'fingerprint.conflict']);
+
+        DB::table('devices')->where('id', $device)->update(['active' => false]);
+        $this->withToken($token)->postJson('/api/fingerprint/events', $event)->assertUnauthorized();
+    }
+
+    public function test_fingerprint_only_blocks_legacy_punches_and_unverified_devices(): void
+    {
+        config(['attendance.fingerprint_only' => true]);
+        $this->actingAs($this->admin);
+        foreach (['qr', 'scan', 'clock', 'import'] as $method) {
+            $this->postJson('/attendance/'.$method)->assertForbidden();
+        }
+        $this->actingAs($this->worker)->postJson('/attendance/requests', [
+            'type' => 'wfh', 'work_date' => '2026-11-17', 'reason' => 'Test',
+        ])->assertForbidden();
+
+        $this->actingAs($this->admin)->postJson('/manage/devices', [
+            'name' => 'Invalid', 'type' => 'scanner', 'serial_number' => 'P208-A', 'token' => str_repeat('x', 64),
+        ])->assertUnprocessable();
+        $token = str_repeat('a', 64);
+        $this->post('/manage/devices', ['name' => 'P208-A', 'serial_number' => 'P208-A', 'token' => $token])->assertSessionHasNoErrors();
+        $device = DB::table('devices')->where('serial_number', 'P208-A')->first();
+        $this->assertSame('Solution', $device->vendor);
+        $this->assertSame('P208', $device->model);
+        DB::table('device_employees')->insert(['device_id' => $device->id, 'employee_id' => $this->employee, 'external_id' => '0042']);
+        $event = ['external_event_id' => 'evt-001', 'external_id' => '0042', 'occurred_at' => '2026-11-17 08:00:00'];
+        $this->withToken($token)->postJson('/api/fingerprint/events', $event)->assertOk()->assertJsonPath('status', 'recorded');
+        $this->assertNotNull(DB::table('devices')->where('id', $device->id)->value('last_sync_at'));
+        $legacyToken = str_repeat('b', 64);
+        DB::table('devices')->insert(['name' => 'Old', 'token_hash' => hash('sha256', $legacyToken)]);
+        $this->withToken($legacyToken)->postJson('/api/fingerprint/events', $event)->assertForbidden();
+        $this->artisan('alfar:fingerprint-cutover')->assertSuccessful();
+        $this->assertDatabaseHas('devices', ['name' => 'Old', 'active' => true]);
+        $this->artisan('alfar:fingerprint-cutover', ['--apply' => true])->assertSuccessful();
+        $this->assertDatabaseHas('devices', ['name' => 'Old', 'active' => false]);
+        $this->assertDatabaseMissing('devices', ['token_hash' => hash('sha256', $legacyToken)]);
+        $this->assertDatabaseHas('devices', ['id' => $device->id, 'active' => true]);
+        $this->assertDatabaseCount('device_events', 1);
+    }
+
     public function test_excel_import_is_atomic_and_reports_missing_nik(): void
     {
         $path = tempnam(sys_get_temp_dir(), 'alfar').'.xlsx';
