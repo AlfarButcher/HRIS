@@ -57,3 +57,7 @@ Uji core menggunakan data sintetis dan respons API tiruan. Pemasangan Windows, p
 ## Diagnosis sebelum memasang bridge
 
 Setelah software/driver resmi dipasang dan P208 terhubung USB, jalankan `.\diagnose.ps1` untuk memeriksa arsitektur Windows, perangkat dengan nama yang cocok dan kelas SDK yang terdaftar. Hasil ini membantu menentukan bitness dan keberadaan SDK. Pengujian fungsi pembacaan transaksi tetap memerlukan SDK resmi beserta contoh kode; diagnosis ini tidak membaca log mesin.
+
+## Unduh melalui aplikasi
+
+Pada RDW, login dengan akun pengelola perangkat kemudian buka **Kehadiran → Perangkat absensi → Attendance Bridge Windows → Unduh bridge Windows**. Ekstrak paket ZIP dan ikuti README; paket memuat core, installer PowerShell, diagnosis, contoh konfigurasi dan tes. SDK resmi dan executable pembaca USB yang telah diuji masih diperlukan.

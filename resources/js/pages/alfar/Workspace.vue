@@ -3191,6 +3191,26 @@ function confirmDeletion() {
                             memerlukan koneksi sesuai merek alat.</span
                         >
                     </div>
+                    <section v-if="has('devices.manage')" class="panel">
+                        <div class="panel-heading">
+                            <div>
+                                <h2>Attendance Bridge Windows</h2>
+                                <p>
+                                    Unduh paket bridge untuk Solution P208.
+                                    Ekstrak ZIP dan ikuti README. Driver, SDK resmi,
+                                    dan executable pembaca USB teruji diperlukan
+                                    sebelum pemasangan.
+                                </p>
+                            </div>
+                            <a
+                                href="/attendance/bridge/download"
+                                class="primary"
+                                download
+                            >
+                                <ArrowDownToLine :size="16" />Unduh bridge Windows
+                            </a>
+                        </div>
+                    </section>
                     <section class="panel">
                         <div class="panel-heading">
                             <div>

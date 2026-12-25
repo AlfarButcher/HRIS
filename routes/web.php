@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Alfar\ActionCenterController;
+use App\Http\Controllers\Alfar\AttendanceBridgeController;
 use App\Http\Controllers\Alfar\AttendanceController;
 use App\Http\Controllers\Alfar\AttendanceReportController;
 use App\Http\Controllers\Alfar\DeleteController;
@@ -45,6 +46,7 @@ Route::middleware(['auth'])->group(function () {
     Route::delete('/manage/{entity}/{id}', [DeleteController::class, 'destroy']);
     Route::get('/employees/{id}/calendar', [ScheduleController::class, 'calendar']);
     Route::delete('/employees/{id}/schedules', [ScheduleController::class, 'destroy']);
+    Route::get('/attendance/bridge/download', [AttendanceBridgeController::class, 'download'])->middleware('throttle:12,1')->name('attendance.bridge.download');
     Route::get('/attendance/report', [AttendanceReportController::class, 'index']);
     Route::post('/manage/{entity}', [ManageController::class, 'store']);
     Route::post('/targets/{id}/submit', [WorkController::class, 'submit']);

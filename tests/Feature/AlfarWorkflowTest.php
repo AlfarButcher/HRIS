@@ -15,6 +15,7 @@ use Inertia\Testing\AssertableInertia as Assert;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Writer;
 use Tests\TestCase;
+use ZipArchive;
 
 class AlfarWorkflowTest extends TestCase
 {
@@ -265,6 +266,30 @@ class AlfarWorkflowTest extends TestCase
         $this->assertSame(2, $result->late_minutes);
         $this->assertSame(5, $result->early_minutes);
         $this->assertSame('2026-11-17', $result->work_date);
+    }
+
+    public function test_fingerprint_bridge_download_is_restricted_and_contains_only_distribution_files(): void
+    {
+        $url = '/attendance/bridge/download';
+        $this->getJson($url)->assertUnauthorized();
+        $this->actingAs($this->worker)->get($url)->assertForbidden();
+        $this->grant($this->supervisor, 'devices.manage', 'all');
+        $response = $this->actingAs($this->supervisor)->get($url);
+        $response->assertOk()->assertDownload('Alfar-Attendance-Bridge-Windows.zip');
+        $path = $response->baseResponse->getFile()->getPathname();
+        $archive = new ZipArchive;
+
+        try {
+            $this->assertTrue($archive->open($path));
+            $this->assertSame(6, $archive->numFiles);
+            foreach (['README.md', 'bridge.py', 'config.example.json', 'diagnose.ps1', 'install.ps1', 'tests/test_bridge.py'] as $file) {
+                $this->assertNotFalse($archive->locateName('attendance-bridge/'.$file));
+            }
+            $this->assertFalse($archive->locateName('attendance-bridge/token.dpapi'));
+            $archive->close();
+        } finally {
+            unlink($path);
+        }
     }
 
     public function test_fingerprint_is_authenticated_mapped_and_idempotent(): void
