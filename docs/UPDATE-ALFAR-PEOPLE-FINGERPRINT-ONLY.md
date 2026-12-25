@@ -253,3 +253,11 @@ Contoh permintaan ke vendor:
 ### Validasi ulang setelah akses jaringan tersedia
 
 Dependency OpenSpout berhasil dipasang melalui Composer. Seluruh PHPUnit lulus (94 passed, 3 skipped), PHPStan dalam mode debug, Pint, TypeScript dan build frontend lulus. Build menghasilkan peringatan ukuran chunk Vue. Source produksi sebelum deployment telah diverifikasi melalui SSH pada commit `d86392c`, Laravel 13.42, PHP 8.4.28, database MySQL, zona Asia/Jakarta dan Node 20.20.2. Repositori GitHub tujuan berpindah ke `https://github.com/AlfarButcher/HRIS.git`.
+
+### Deployment production — 25 Desember 2026
+
+Kode aplikasi `a193f14` telah dipush ke [AlfarButcher/HRIS](https://github.com/AlfarButcher/HRIS), branch main, dan CI GitHub lulus. Source yang sama telah di-deploy pada RDW melalui SSH setelah backup MySQL dibuat di direktori privat server. Migrasi `2026_12_25_000006` dan `2026_12_25_000007` telah sukses. Login, health check dan aset frontend baru merespons HTTP 200; request fingerprint tanpa token ditolak 401. Mode produksi adalah pilot (`ATTENDANCE_FINGERPRINT_ONLY=false`).
+
+Remote `origin` pada komputer lokal dan server telah diganti ke `https://github.com/AlfarButcher/HRIS.git`. Server belum dapat menarik commit langsung dari repo privat baru karena GitHub menolak penambahan deploy key dengan pesan `Deploy keys are disabled for this repository`. Deployment ini memakai transfer Git bundle terverifikasi dan aset build lokal. Untuk deployment selanjutnya, kebijakan akses baca organisasi perlu diselesaikan atau transfer bundle dapat digunakan lagi.
+
+Lanjutan dari PC Windows: clone repositori HRIS menggunakan akun GitHub yang memiliki akses, buka folder `attendance-bridge`, ikuti README, pasang SDK/driver P208 dan selesaikan pembaca USB serta pilot. Setelah pilot lulus, lakukan cutover sesuai §13.

@@ -488,3 +488,7 @@ Batas fitur yang dinyatakan dalam kode/dokumentasi saat ini:
 - [Workflow CI/CD](../.github/workflows/tests.yml) dan [script deployment](../scripts/deploy.sh)
 
 **Kesimpulan:** source lokal menunjukkan bahwa RDW memiliki rancangan deployment untuk Alfar People, sistem internal manajemen SDM dengan absensi, KPI, pengawasan, lembur serta penggajian. Analisis alur dan arsitektur telah disusun dari implementasi lokal. Identitas versi dan kondisi produksi akan dapat dipastikan setelah terdapat akses SSH ke target.
+
+## 17. Pembaruan verifikasi production — 25 Desember 2026
+
+SSH berhasil setelah akses lingkungan diberikan. Server mengonfirmasi Laravel 13.42.0, PHP 8.4.28, environment production, debug off, zona Asia/Jakarta dan database MySQL. Remote Git kini `https://github.com/AlfarButcher/HRIS.git`. Kode fingerprint-only commit `a193f14` telah di-deploy dalam mode pilot, kedua migrasi metadata fingerprint sukses, dan health check serta login merespons HTTP 200. Rincian lanjutan tersedia di [UPDATE-ALFAR-PEOPLE-FINGERPRINT-ONLY.md](UPDATE-ALFAR-PEOPLE-FINGERPRINT-ONLY.md).
